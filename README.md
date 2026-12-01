@@ -1,140 +1,107 @@
-# DownBolt — دانلودمنیجر (Rust + Tauri 2)
+<h1 align="center">DownBolt</h1>
 
-دانلودمنیجر دسکتاپ با هسته‌ی Rust و رابط Tauri 2. این سند نقشه‌ی اسکلت و
-هسته است؛ اسپک موتور دانلود در [docs/engine-spec.md](docs/engine-spec.md)
-و قرارداد فرانت در `src/lib/api.ts` زندگی می‌کند.
+<p align="center">
+  <b>A fast, resilient desktop download manager built with Rust &amp; Tauri v2 for unstable internet connections.</b><br>
+  Multi-connection segmented downloads, rock-solid resume, parallel queue scheduling, disk pre-allocation, and post-download power actions.
+</p>
 
-## ساختار
+<p align="center">
+  <a href="https://github.com/thaarfknight-star/DownBolt/releases/latest"><b>Download</b></a> ·
+  <a href="#install">Install</a> ·
+  <a href="#features">Features</a> ·
+  <a href="#architecture">Architecture</a> ·
+  <a href="#development">Development</a> ·
+  <a href="CHANGELOG_FA.md">Changelog</a>
+</p>
 
-```
-src/                    فرانت (TypeScript) — قرارداد IPC در src/lib/api.ts
-src-tauri/
-  build.rs              مانیفست ویندوز: Common-Controls 6.0 + asInvoker
-  tauri.conf.json       کانفیگ Tauri (پنجره، باندل NSIS)
-  capabilities/         دسترسی‌های پنجره‌ی اصلی
-  src/
-    main.rs             ورودی باینری (فقط run)
-    lib.rs              سیم‌کشی Tauri: کامندها، حلقه‌ی رویداد، پلاگین‌ها، شمارش پس از دانلود
-    power.rs            اجرای حالت پس از دانلود با ابزارهای استاندارد سیستم
-    manager.rs          هسته: صف، ماشین وضعیت، زمان‌بندی موازی، resume
-    model.rs            مدل داده مطابق قرارداد فرانت (+ زمان ISO بدون وابستگی)
-    store.rs            ذخیره‌ی JSON اتمیک وضعیت (state.json در app data)
-    engine.rs           نقطه‌ی اتصال موتور: trait DownloadEngine
-docs/engine-spec.md     اسپک موتور دانلود (ایجنت موتور)
-```
+<p align="center">
+  <a href="https://github.com/thaarfknight-star/DownBolt/actions/workflows/build-rust.yml"><img src="https://github.com/thaarfknight-star/DownBolt/actions/workflows/build-rust.yml/badge.svg" alt="Build"></a>
+  <a href="https://github.com/thaarfknight-star/DownBolt/releases/latest"><img src="https://img.shields.io/github/v/release/thaarfknight-star/DownBolt?color=38BDF8&label=release" alt="Latest release"></a>
+  <a href="https://github.com/thaarfknight-star/DownBolt/releases"><img src="https://img.shields.io/github/downloads/thaarfknight-star/DownBolt/total?color=1D9E75" alt="Downloads"></a>
+  <img src="https://img.shields.io/badge/Windows-10%20%7C%2011-3C3489" alt="Windows 10 | 11">
+  <img src="https://img.shields.io/badge/Tauri%20v2-Rust%20%2B%20TS-534AB7" alt="Tauri v2 + Rust + TypeScript">
+</p>
 
-## هسته (manager.rs)
+<p align="center">
+  <b>English</b> ·
+  <a href="docs/readme/README.fa.md">فارسی</a>
+</p>
 
-- ماشین وضعیت هر دانلود: `queued ⇄ downloading ⇄ paused`،
-  `downloading → completed | error` و `error → queued` با resume دستی.
-- زمان‌بندی: شروع تسک‌های صف به ترتیب ورود تا سقف `max_parallel` تنظیمات؛
-  با مکث/کامل/خطای هر تسک، جای آن را تسک بعدی می‌گیرد.
-- ذخیره‌ی وضعیت: بعد از هر تغییر وضعیت، فایل `state.json` در پوشه‌ی داده‌ی
-  برنامه به‌صورت اتمیک (tmp + rename) بازنویسی می‌شود؛ پیشرفت‌های حین
-  دانلود حداکثر هر ۱ ثانیه ذخیره می‌شوند.
-- **Resume بعد از بسته‌شدن برنامه:** موقع بالا آمدن، تسک‌هایی که «در حال
-  دانلود» ذخیره شده بودند به «مکث» برمی‌گردند و آفست دانلودشده‌شان حفظ
-  می‌شود؛ resume همان تسک را با `resume_from` به موتور می‌دهد.
-- مقصد تکراری بین تسک‌ها رد می‌شود (قفل مسیر مقصد — اسپک بخش ۱۱).
+<table>
+  <tr>
+    <td width="33%" valign="top">
+      <b>Built for unstable internet</b><br>
+      Segmented multi-part Rust engine with automatic retry, backoff, and seamless resume after drops or reconnects.
+    </td>
+    <td width="33%" valign="top">
+      <b>Smart queues &amp; disk safety</b><br>
+      Parallel download scheduling, atomic state persistence, safe disk allocation, and clean pause/resume across restarts.
+    </td>
+    <td width="33%" valign="top">
+      <b>Post-download automation</b><br>
+      Built-in countdown power actions (sleep, hibernate, shutdown) and signed in-place auto-updates.
+    </td>
+  </tr>
+</table>
 
-## نقطه‌ی اتصال موتور (engine.rs)
+## Install
 
-هسته فقط trait `DownloadEngine` را می‌شناسد:
+Download the latest Windows NSIS installer from [Releases](https://github.com/thaarfknight-star/DownBolt/releases/latest) and run it — no external runtimes required.
 
-- `start(EngineTask, Sender<EngineEvent>)` — شروع/ادامه با URL، مسیر
-  مقصد، آفست resume و سقف سرعت؛ رویدادها: `Progress | Completed | Failed`.
-- `pause(id)` / `cancel(id)` / `set_speed_limit(Option<u64>)`.
-- وضعیت‌های داخلی موتور در اسپک (probing/retrying/verifying) به هسته
-  نمی‌رسند؛ تا رویداد پایانی نیامده تسک «در حال دانلود» است.
+## Features
 
-فعلاً `PlaceholderEngine` وصل است که هر شروع را با خطای شفاف رد می‌کند تا
-ماشین وضعیت و UI قابل تست باشد. پیاده‌سازی واقعی (tokio + reqwest +
-SQLite برای بیت‌مپ بخش‌ها و ETag، طبق اسپک) جای همین placeholder در
-`lib.rs` می‌نشیند و هیچ فایل دیگری دست نمی‌خورد.
+- **High-Speed Rust Download Engine (`engine.rs`, `manager.rs`)**: Parallel queue scheduler, segmented range requests, live speed/ETA tracking, and resilient error recovery.
+- **Persistent Queue & Store (`store.rs`, `model.rs`)**: Survives app restarts and network outages without losing download progress.
+- **Safe Disk I/O (`disk.rs`)**: Clean file allocation and atomic write handling.
+- **Power Actions (`power.rs`)**: Optional automatic shutdown/sleep countdown once all active downloads finish.
+- **Built-in Updater (`updater.rs`)**: Checks for and installs new releases automatically.
 
-لایه‌بندی ذخیره: صف/تنظیمات/آفست کلی در `state.json` هسته است؛ جزئیات
-داخلی موتور (بازه‌های کامل‌شده، فراداده‌ی سرور) در SQLite خود موتور
-می‌ماند (اسپک بخش ۲ و ۵).
+## Architecture
 
-## تغییرات 0.6.6
+| Module | Responsibility |
+| --- | --- |
+| `src-tauri/src/engine.rs` | Core HTTP range/segmented download worker |
+| `src-tauri/src/manager.rs` | Queue state machine, parallel scheduler, and resume logic |
+| `src-tauri/src/disk.rs` | Safe file creation, pre-allocation, and disk writes |
+| `src-tauri/src/store.rs` / `model.rs` | Persistent download state & typed frontend IPC models |
+| `src-tauri/src/power.rs` | Post-download system power actions |
+| `src-tauri/src/updater.rs` | Release update checker & installer |
+| `src/` | TypeScript UI (`src/lib/api.ts`, `src/ui/`, `src/main.ts`) |
 
-- سرویس foreground اندروید (پلاگین تازه‌ی downbolt-foreground، با
-  همان الگوی پلاگین نصب): تا دانلودی فعال است، نوتیفیکیشن دائمی با
-  تعداد فعال و سرعت کلی + سه اکشن «خروج از برنامه» / «شروع همه» /
-  «توقف همه» نشان داده می‌شود؛ ضربه روی نوتیفیکیشن برنامه را به جلو
-  می‌آورد. اکشن‌ها از راه فایل صندوق‌پستی dataDir/fg_action.json به
-  نخ Rust می‌رسند (Receiver به AppHandle دسترسی ندارد). «خروج» پروسه
-  را می‌بندد و دانلودهای فعال می‌ایستند ولی بعداً قابل ادامه‌اند.
-  روی دسکتاپ no-op است.
-
-## تغییرات 0.6.5
-
-- فیکس باگ دو صفحه‌ی دانلود: قانون `display: flex` لیست روی صفت
-  `hidden` می‌چربید و هر دو لیست با هم دیده می‌شدند؛ حالا `display`
-  فقط با `:not([hidden])` می‌آید.
-
-## تغییرات 0.6.4
-
-- دو صفحه‌ی دانلود: «در حال دانلود» (هرچه هنوز کامل نشده: در حال
-  دانلود، در صف، مکث، خطا) و «دانلود شده‌ها» (فقط کامل‌شده‌ها)، با
-  ناوبری و شمارنده. ردیف با کامل‌شدن خودش جابه‌جا می‌شود؛ افزودن
-  دانلود تازه به صفحه‌ی در حال دانلود برمی‌گردد.
-
-## تغییرات 0.6.3
-
-- صفحه‌ی تنظیمات بازطراحی کامل شد: نمای جدا با بخش‌های «دانلودها»،
-  «پس از پایان دانلودها»، «برنامه» و «به‌روزرسانی»؛ همه‌ی تنظیمات قبلی
-  حفظ شده‌اند.
-- حالت پس از دانلود اضافه شد (فقط دسکتاپ/ویندوز): هیچ‌کدام / خاموش /
-  خواب / ری‌استارت، وقتی همه‌ی دانلودها تمام شوند. «تمام‌شدن» یعنی هیچ
-  دانلودی در حال دانلود، در صف، مکث‌شده یا خطادار نباشد و دست‌کم یک
-  دانلود در فهرست باشد. پیش از اجرا ۶۰ ثانیه شمارش معکوس با امکان لغو
-  نشان داده می‌شود؛ دانلود تازه هم شمارش را خودش لغو می‌کند. اجرا با
-  ابزارهای استاندارد ویندوز است (`shutdown.exe` و `rundll32` + `powrprof`)،
-  بدون وابستگی یا نصب تازه.
-- دکمه‌ی «کپی لینک» روی هر دانلود (مثل ADM و FDM): URL همان آیتم را در
-  کلیپ‌بورد کپی می‌کند و «لینک کپی شد» نشان می‌دهد.
-
-## کامندها و رویداد (قرارداد src/lib/api.ts)
-
-`list_downloads`، `add_download({url})`، `pause_download({id})`،
-`resume_download({id})`، `remove_download({id, deleteFile})`،
-`get_settings` / `set_settings({settings})`، `pick_download_dir`
-(دیالوگ پوشه)، `read_clipboard` (متن کلیپ‌بورد)،
-`copy_to_clipboard({text})` (کپی لینک دانلود)،
-`cancel_post_download_action` (لغو شمارش پس از دانلود).
-رویداد `download-progress` با اسنپ‌شات کامل لیست منتشر می‌شود: فوری روی
-تغییر وضعیت و حداکثر هر ۲۵۰ms برای پیشرفت؛ رویدادهای
-`post-download-countdown` / `post-download-cancelled` /
-`post-download-executed` / `post-download-failed` شمارش پس از دانلود را
-به فرانت می‌رسانند.
-
-## چندسکویی (ویندوز + اندروید)
-
-هسته از اول platform-neutral نگه داشته شده تا نسخه‌ی اندروید روی همین کد
-ساخته شود:
-
-- ماژول‌های هسته (`model` / `store` / `manager` / `engine`) فقط std و
-  serde دارند؛ هیچ API ویندوزی یا وابستگی سکویی در آن‌ها نیست و برای
-  تارگت `aarch64-linux-android` هم cargo check سبز است.
-- همه‌ی مسیرهای فایل فقط از APIهای Tauri می‌آیند
-  (`app.path().app_data_dir()` برای state.json و `download_dir()` برای
-  پوشه‌ی دانلود پیش‌فرض) که روی اندروید هم معادل خودشان را دارند.
-- تنها بخش‌های وابسته به سکو پشت cfg جدا شده‌اند: مانیفست ویندوز در
-  `build.rs` ‏(#[cfg(windows)]) و انتخاب‌گر پوشه در `lib.rs` — پلاگین
-  دیالوگ انتخاب پوشه را فقط روی دسکتاپ دارد، پس روی موبایل کامند
-  `pick_download_dir` مقدار None می‌دهد و پوشه‌ی پیش‌فرض Tauri می‌ماند.
-- قرارداد trait موتور هم سکویی فرض نمی‌کند؛ پیاده‌سازی موتور (اسپک)
-  باید همین قانون را نگه دارد: مسیر فقط از هسته، بدون API سکویی مستقیم.
-
-## توسعه
+## Development
 
 ```bash
+git clone https://github.com/thaarfknight-star/DownBolt.git
+cd DownBolt
 npm install
-npm run tauri dev     # اجرای توسعه
-cargo check           # در src-tauri — چک سریع هسته
-cargo test            # در src-tauri — تست‌های هسته (صف/ذخیره/زمان)
+npm run tauri dev
 ```
 
-نام و برند (DownBolt) و آیکون‌ها از پوشه‌ی `branding/` آمده‌اند و موقت‌اند
-تا نهایی‌شدن اسم محصول.
+## Privacy & Security
+
+DownBolt runs 100% locally on your PC, collects no telemetry, and connects only to the download URLs you add (plus GitHub Releases when checking for updates).
+
+## Contributors
+
+<table>
+  <tr>
+    <td align="center" width="200">
+      <a href="https://github.com/thaarfknight-star">
+        <img src="https://github.com/thaarfknight-star.png?size=96" width="72" height="72" alt="thaarfknight-star"><br>
+        <b>thaarfknight-star</b>
+      </a><br>
+      <sub>Creator &amp; Maintainer</sub>
+    </td>
+    <td align="center" width="200">
+      <a href="https://github.com/apps/gemini-code-assist">
+        <img src="https://www.gstatic.com/lamda/images/gemini_sparkle_v002_d4735304ff6292a690345.svg" width="72" height="72" alt="Gemini"><br>
+        <b>Gemini</b>
+      </a><br>
+      <sub>AI Co-Developer</sub>
+    </td>
+  </tr>
+</table>
+
+<p align="center">
+  <a href="https://github.com/thaarfknight-star/DownBolt/stargazers"><img src="docs/media/star-history.svg" alt="DownBolt Star History" width="680"></a>
+</p>
