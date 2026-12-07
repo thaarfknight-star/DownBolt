@@ -30,5 +30,11 @@ jobs:
           npm install
           npm run build
 
+      - name: Prepare externalBin placeholder for cargo test
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "src-tauri/binaries" | Out-Null
+          New-Item -ItemType File -Force -Path "src-tauri/binaries/DownBoltUpdater-x86_64-pc-windows-msvc.exe" | Out-Null
+
       - name: Run Rust unit & simulator tests
-        run: cargo test --manifest-path src-tauri/Cargo.toml --lib
+        run: cargo test --manifest-path src-tauri/Cargo.toml --lib -- --nocapture
