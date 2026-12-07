@@ -1,14 +1,9 @@
-//! ذخیره‌ی وضعیت دانلودها و تنظیمات روی دیسک (JSON) — برای resume بعد از
-//! بسته‌شدن برنامه. نوشتن اتمیک است (فایل موقت + rename) تا اگر برنامه وسط
-//! ذخیره کرش کرد، فایل وضعیت قبلی سالم بماند.
-//!
-//! نکته‌ی لایه‌بندی: این فایل فقط «صف و تنظیمات و آفست کلی هر دانلود» را نگه
-//! می‌دارد. جزئیات داخلی موتور (بیت‌مپ بخش‌ها، ETag و…) طبق اسپک
-//! (docs/engine-spec.md بخش ۲ و ۵) در فایل سایدکار JSON کنار فایل مقصد می‌نشیند.
+//! ذخیره‌ی اتمیک و فشرده‌ی وضعیت دانلودها و تنظیمات روی دیسک (state.json).
 
 use crate::model::{DmSettings, DownloadRecord};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 pub const STORE_VERSION: u32 = 1;
 pub const STORE_FILE_NAME: &str = "state.json";
@@ -16,8 +11,6 @@ pub const STORE_FILE_NAME: &str = "state.json";
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StoreData {
     pub version: u32,
-    /// شمارنده‌ی ساخت شناسه‌ی دانلود (dl-1, dl-2, …) — باید بین اجراها بماند
-    /// تا شناسه‌ها تکراری نشوند.
     pub next_seq: u64,
     pub settings: DmSettings,
     pub records: Vec<DownloadRecord>,
@@ -34,29 +27,34 @@ impl StoreData {
     }
 }
 
-/// خواندن وضعیت ذخیره‌شده؛ اگر فایل نبود یا خراب بود None برمی‌گردد
-/// (برنامه با وضعیت پیش‌فرض بالا می‌آید و چیزی را از دست نمی‌دهیم جز تاریخچه).
 pub fn load(path: &Path) -> Option<StoreData> {
     let text = std::fs::read_to_string(path).ok()?;
     serde_json::from_str(&text).ok()
 }
 
-/// ذخیره‌ی اتمیک: اول در فایل ‎.tmp کنار فایل اصلی نوشته می‌شود، بعد rename.
+/// ذخیره‌ی اتمیک و فشرده (to_string به‌جای pretty) با retry کوتاه برای قفل آنتی‌ویروس ویندوز.
 pub fn save(path: &Path, data: &StoreData) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| format!("ساخت پوشه‌ی داده ناموفق بود: {e}"))?;
     }
-    let text = serde_json::to_string_pretty(data).map_err(|e| e.to_string())?;
+    let text = serde_json::to_string(data).map_err(|e| e.to_string())?;
     let tmp: PathBuf = path.with_extension("json.tmp");
     std::fs::write(&tmp, text).map_err(|e| format!("نوشتن وضعیت ناموفق بود: {e}"))?;
-    std::fs::rename(&tmp, path).map_err(|e| format!("جایگزینی فایل وضعیت ناموفق بود: {e}"))?;
+    for attempt in 0..4 {
+        match std::fs::rename(&tmp, path) {
+            Ok(()) => return Ok(()),
+            Err(_) if attempt < 3 => std::thread::sleep(Duration::from_millis(25 * (attempt + 1))),
+            Err(e) => return Err(format!("جایگزینی فایل وضعیت ناموفق بود: {e}")),
+        }
+    }
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{DownloadStatus};
+    use crate::model::DownloadStatus;
+    use std::collections::HashMap;
 
     fn sample() -> StoreData {
         let mut d = StoreData::new("/tmp/dl".into());
@@ -72,7 +70,13 @@ mod tests {
             status: DownloadStatus::Paused,
             error: None,
             public_uri: None,
+            saf_folder_uri: None,
+            saf_uri: None,
             created_at: "2026-10-23T01:40:44Z".into(),
+            headers: HashMap::new(),
+            active_connections: 0,
+            peak_speed: 0,
+            efficiency_pct: 0,
         });
         d
     }

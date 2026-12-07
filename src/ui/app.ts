@@ -425,7 +425,11 @@ export function mountApp(root: HTMLElement): void {
       refs.pct,
       pct !== null ? `— ${fmtPct(pct)}` : it.status === "completed" ? "— ۱۰۰٪" : "—",
     );
-    setText(refs.speed, it.status === "downloading" ? fmtSpeed(it.speed) : "");
+    const effText =
+      it.status === "downloading" && it.efficiency_pct
+        ? ` • ${it.active_connections ?? 1} اتصال • بازده ${it.efficiency_pct}٪`
+        : "";
+    setText(refs.speed, it.status === "downloading" ? `${fmtSpeed(it.speed)}${effText}` : "");
     const eta = etaSeconds(it);
     setText(refs.eta, eta !== null ? `حدود ${fmtEta(eta)} مانده` : "");
     setText(

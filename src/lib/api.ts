@@ -47,6 +47,9 @@ export interface DownloadItem {
   status: DownloadStatus;
   error?: string | null;
   created_at: string; // ISO
+  active_connections?: number;
+  peak_speed?: number;
+  efficiency_pct?: number;
 }
 
 /** کاری که بعد از تمام‌شدن همه‌ی دانلودها انجام می‌شود (۰٫۶٫۳) */
