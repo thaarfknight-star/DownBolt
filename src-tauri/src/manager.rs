@@ -600,11 +600,15 @@ mod tests {
     }
 
     fn manager_with(max_parallel: u32, fail: bool) -> (DownloadManager, PathBuf, Arc<FakeEngine>) {
+        static TEST_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let seq = TEST_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let dir = std::env::temp_dir().join(format!(
-            "dm-mgr-test-{}-{}",
+            "dm-mgr-test-{}-{}-{}",
             std::process::id(),
-            max_parallel
+            max_parallel,
+            seq
         ));
+        let dl_dir = dir.join("downloads").to_string_lossy().to_string();
         let store_path = dir.join("state.json");
         let _ = std::fs::remove_dir_all(&dir);
         let engine = Arc::new(FakeEngine {
@@ -612,14 +616,9 @@ mod tests {
             fail,
         });
         let (tx, _rx) = std::sync::mpsc::channel();
-        let mut mgr = DownloadManager::load(
-            store_path.clone(),
-            "/tmp/downloads".into(),
-            engine.clone(),
-            tx,
-        );
+        let mut mgr = DownloadManager::load(store_path.clone(), dl_dir.clone(), engine.clone(), tx);
         mgr.set_settings(DmSettings {
-            download_dir: "/tmp/downloads".into(),
+            download_dir: dl_dir,
             max_parallel,
             max_connections: 8,
             speed_limit_kbps: 0,
