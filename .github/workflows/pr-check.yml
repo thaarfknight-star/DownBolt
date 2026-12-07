@@ -1,0 +1,34 @@
+name: PR Check (Rust Tests + Frontend Build)
+
+on:
+  pull_request:
+    branches: [main]
+
+jobs:
+  check-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Setup Rust (MSVC)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Build frontend
+        run: |
+          npm install
+          npm run build
+
+      - name: Run Rust unit & simulator tests
+        run: cargo test --manifest-path src-tauri/Cargo.toml --lib

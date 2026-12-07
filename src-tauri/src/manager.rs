@@ -49,8 +49,7 @@ impl DownloadManager {
         engine: Arc<dyn DownloadEngine>,
         events_tx: Sender<EngineEvent>,
     ) -> Self {
-        let data = store::load(&store_path)
-            .unwrap_or_else(|| StoreData::new(default_download_dir));
+        let data = store::load(&store_path).unwrap_or_else(|| StoreData::new(default_download_dir));
         let mut mgr = Self {
             records: data.records,
             settings: data.settings,
@@ -128,6 +127,13 @@ impl DownloadManager {
                 .all(|r| r.status == DownloadStatus::Completed)
     }
 
+    /// آیا دست‌کم یک دانلود در حال انجام است (برای جلوگیری از خواب سیستم).
+    pub fn has_active_downloads(&self) -> bool {
+        self.records
+            .iter()
+            .any(|r| r.status == DownloadStatus::Downloading)
+    }
+
     /// حالت پس از دانلودِ ذخیره‌شده در تنظیمات.
     pub fn post_download_action(&self) -> crate::model::PostDownloadAction {
         self.settings.post_download_action
@@ -177,7 +183,15 @@ impl DownloadManager {
         if !Path::new(&dir).is_absolute() {
             return Err("مسیر دانلود باید یک مسیر کامل باشد.".into());
         }
-        let file_name = file_name_from_url(url);
+        let cached_name = self
+            .engine
+            .probe_preview(
+                url,
+                &self.settings.network,
+                &std::collections::HashMap::new(),
+            )
+            .and_then(|p| p.suggested_name);
+        let file_name = cached_name.unwrap_or_else(|| file_name_from_url(url));
         let dest = Path::new(&dir).join(&file_name);
         let dest_str = dest.to_string_lossy().to_string();
         if self.dest_listed(&dest_str) {
@@ -211,6 +225,10 @@ impl DownloadManager {
             saf_folder_uri,
             saf_uri: None,
             created_at: now_iso(),
+            headers: std::collections::HashMap::new(),
+            active_connections: 0,
+            peak_speed: 0,
+            efficiency_pct: 0,
         };
         self.records.push(rec);
         self.persist()?;
@@ -238,6 +256,7 @@ impl DownloadManager {
         let rec = &mut self.records[idx];
         rec.status = DownloadStatus::Paused;
         rec.speed = 0;
+        rec.active_connections = 0;
         self.persist()?;
         self.pump(); // جای خالی‌شده را تسک بعدی صف می‌گیرد
         Ok(())
@@ -289,9 +308,7 @@ impl DownloadManager {
         let ids: Vec<String> = self
             .records
             .iter()
-            .filter(|r| {
-                r.status == DownloadStatus::Paused || r.status == DownloadStatus::Error
-            })
+            .filter(|r| r.status == DownloadStatus::Paused || r.status == DownloadStatus::Error)
             .map(|r| r.id.clone())
             .collect();
         for id in ids {
@@ -362,6 +379,9 @@ impl DownloadManager {
                 downloaded,
                 total,
                 speed_bps,
+                active_connections,
+                peak_speed,
+                efficiency_pct,
             } => {
                 if self.generations.get(&id) != Some(&generation) {
                     return AppliedEffect::Ignored;
@@ -377,6 +397,9 @@ impl DownloadManager {
                     rec.size = total;
                 }
                 rec.speed = speed_bps;
+                rec.active_connections = active_connections;
+                rec.peak_speed = peak_speed;
+                rec.efficiency_pct = efficiency_pct;
                 AppliedEffect::ProgressOnly
             }
             EngineEvent::Completed {
@@ -400,6 +423,7 @@ impl DownloadManager {
                 rec.downloaded = total;
                 rec.size = Some(total);
                 rec.speed = 0;
+                rec.active_connections = 0;
                 rec.error = None;
                 let _ = self.persist();
                 self.pump();
@@ -424,6 +448,7 @@ impl DownloadManager {
                 rec.status = DownloadStatus::Error;
                 rec.error = Some(error);
                 rec.speed = 0;
+                rec.active_connections = 0;
                 let _ = self.persist();
                 self.pump();
                 AppliedEffect::StateChanged
@@ -488,6 +513,8 @@ impl DownloadManager {
             resume_from: rec.downloaded,
             connections: self.settings.max_connections.clamp(1, 16),
             speed_limit_bps: self.settings.speed_limit_bps(),
+            headers: rec.headers.clone(),
+            network: self.settings.network.clone(),
         };
         match self.engine.start(task, self.events_tx.clone()) {
             Ok(()) => {}
@@ -572,10 +599,7 @@ mod tests {
         }
     }
 
-    fn manager_with(
-        max_parallel: u32,
-        fail: bool,
-    ) -> (DownloadManager, PathBuf, Arc<FakeEngine>) {
+    fn manager_with(max_parallel: u32, fail: bool) -> (DownloadManager, PathBuf, Arc<FakeEngine>) {
         let dir = std::env::temp_dir().join(format!(
             "dm-mgr-test-{}-{}",
             std::process::id(),
@@ -600,6 +624,10 @@ mod tests {
             max_connections: 8,
             speed_limit_kbps: 0,
             post_download_action: crate::model::PostDownloadAction::None,
+            android_folder_uri: None,
+            android_folder_name: None,
+            dropbox_enabled: false,
+            network: crate::model::NetworkSettings::default(),
         })
         .unwrap();
         (mgr, dir, engine)
@@ -687,7 +715,11 @@ mod tests {
         assert!(mgr.list().is_empty());
         assert!(!dest.exists(), "فایل ناقص باید پاک شده باشد");
         for s in &sidecars {
-            assert!(!s.exists(), "سایدکار/موقت باید پاک شده باشد: {}", s.display());
+            assert!(
+                !s.exists(),
+                "سایدکار/موقت باید پاک شده باشد: {}",
+                s.display()
+            );
         }
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -736,6 +768,9 @@ mod tests {
             downloaded: 42,
             total: Some(100),
             speed_bps: 10,
+            active_connections: 2,
+            peak_speed: 10,
+            efficiency_pct: 100,
         });
         mgr.persist().unwrap();
         drop(mgr);
@@ -819,9 +854,15 @@ mod tests {
 
     #[test]
     fn file_name_cases() {
-        assert_eq!(file_name_from_url("https://ex.com/a/b/file.zip?x=1"), "file.zip");
+        assert_eq!(
+            file_name_from_url("https://ex.com/a/b/file.zip?x=1"),
+            "file.zip"
+        );
         assert_eq!(file_name_from_url("https://ex.com/a/"), "download");
-        assert_eq!(file_name_from_url("https://ex.com/%D9%81%D8%A7%DB%8C%D9%84.zip"), "فایل.zip");
+        assert_eq!(
+            file_name_from_url("https://ex.com/%D9%81%D8%A7%DB%8C%D9%84.zip"),
+            "فایل.zip"
+        );
         assert_eq!(file_name_from_url("https://ex.com/a%20b.mp4"), "a b.mp4");
     }
 

@@ -6,18 +6,20 @@
 //! منطق واقعی در manager.rs (هسته) و engine.rs (نقطه‌ی اتصال موتور) است.
 
 mod disk;
+mod disk_writer;
 mod engine;
 mod manager;
 mod model;
+mod net;
 mod power;
 mod store;
 mod updater;
 
 use engine::{EngineEvent, RealEngine};
 use manager::{AppliedEffect, DownloadManager};
-use model::{DmSettings, DownloadItem, PostDownloadAction};
 #[cfg(target_os = "android")] // فقط refresh_foreground و هوک حلقه‌ی رویداد از آن استفاده می‌کنند
 use model::DownloadStatus;
+use model::{DmSettings, DownloadItem, PostDownloadAction};
 use serde::Serialize;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -26,12 +28,12 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_clipboard_manager::ClipboardExt;
-#[cfg(target_os = "android")] // مصرف‌کننده‌های downbolt_install همه اندرویدی‌اند
-use tauri_plugin_downbolt_install::DownboltInstallExt;
-#[cfg(target_os = "android")]
-use tauri_plugin_downbolt_foreground::DownboltForegroundExt;
 #[cfg(desktop)] // انتخاب‌گر پوشه فقط دسکتاپ است (pick_download_dir_impl)
 use tauri_plugin_dialog::DialogExt;
+#[cfg(target_os = "android")]
+use tauri_plugin_downbolt_foreground::DownboltForegroundExt;
+#[cfg(target_os = "android")] // مصرف‌کننده‌های downbolt_install همه اندرویدی‌اند
+use tauri_plugin_downbolt_install::DownboltInstallExt;
 
 pub struct AppState {
     manager: Mutex<DownloadManager>,
@@ -55,14 +57,15 @@ fn create_dropbox_window(app: &AppHandle) -> Result<(), String> {
         let _ = w.set_focus();
         return Ok(());
     }
-    let mut builder = WebviewWindowBuilder::new(app, "dropbox", WebviewUrl::App("index.html".into()))
-        .title("DownBolt Drop Box")
-        .inner_size(190.0, 215.0)
-        .always_on_top(true)
-        .decorations(false)
-        .transparent(true)
-        .skip_taskbar(true)
-        .resizable(false);
+    let mut builder =
+        WebviewWindowBuilder::new(app, "dropbox", WebviewUrl::App("index.html".into()))
+            .title("DownBolt Drop Box")
+            .inner_size(190.0, 215.0)
+            .always_on_top(true)
+            .decorations(false)
+            .transparent(true)
+            .skip_taskbar(true)
+            .resizable(false);
     // گوشه‌ی بالا-راست مانیتور اصلی (مثل FDM)؛ اگر مانیتور خوانده نشد،
     // جای پیش‌فرض خود Tauri می‌ماند.
     if let Ok(Some(mon)) = app.primary_monitor() {
@@ -139,11 +142,7 @@ impl PostDownloadState {
 
     /// اکشن شمارش فعال (اگر هست).
     fn active_action(&self) -> Option<PostDownloadAction> {
-        self.active
-            .lock()
-            .unwrap()
-            .as_ref()
-            .map(|(a, _, _)| *a)
+        self.active.lock().unwrap().as_ref().map(|(a, _, _)| *a)
     }
 
     /// لغو شمارش فعال (اگر هست) — نخ شمارش با پرچم، خودش رویداد لغو را می‌فرستد.
@@ -201,10 +200,7 @@ fn spawn_post_download_countdown(
             );
             std::thread::sleep(Duration::from_secs(1));
             if cancel.load(Ordering::SeqCst) {
-                let _ = app.emit(
-                    "post-download-cancelled",
-                    serde_json::json!({ "run": run }),
-                );
+                let _ = app.emit("post-download-cancelled", serde_json::json!({ "run": run }));
                 return;
             }
             let still_done = app
@@ -214,10 +210,7 @@ fn spawn_post_download_countdown(
                 .map(|m| m.all_finished())
                 .unwrap_or(false);
             if !still_done {
-                let _ = app.emit(
-                    "post-download-cancelled",
-                    serde_json::json!({ "run": run }),
-                );
+                let _ = app.emit("post-download-cancelled", serde_json::json!({ "run": run }));
                 return;
             }
         }
@@ -285,6 +278,7 @@ fn cancel_post_download_action(state: State<PostDownloadState>) {
 
 /// انتشار اسنپ‌شات کامل لیست به فرانت (رویداد download-progress در قرارداد).
 fn emit_snapshot(app: &AppHandle, mgr: &DownloadManager) {
+    power::set_keep_awake(mgr.has_active_downloads());
     let _ = app.emit("download-progress", mgr.list());
 }
 
@@ -340,7 +334,7 @@ fn preview_download(
     // قفلِ مدیر فقط برای خواندنِ تنظیمات و چکِ مقصدِ تکراری گرفته
     // می‌شود؛ پروبِ شبکه بیرونِ قفل است تا کامندهای دیگر (مثل پولِ
     // وضعیت) پشتِ سرورِ کند نمانند.
-    let (dir, file_name, already_listed, android_folder_uri, android_folder_name) = {
+    let (dir, engine_ref, net_settings, android_folder_uri, android_folder_name) = {
         let mgr = state.manager.lock().unwrap();
         let settings = mgr.settings();
         let settings_dir = settings.download_dir;
@@ -358,21 +352,26 @@ fn preview_download(
             .map(|d| d.trim().to_string())
             .filter(|d| !d.is_empty())
             .unwrap_or(settings_dir);
-        let file_name = manager::file_name_from_url(&url);
-        let dest = Path::new(&dir)
-            .join(&file_name)
-            .to_string_lossy()
-            .to_string();
-        let already_listed = mgr.dest_listed(&dest);
         (
             dir,
-            file_name,
-            already_listed,
+            mgr.engine(),
+            settings.network,
             android_folder_uri,
             android_folder_name,
         )
     };
-    let size = engine::probe_size(&url);
+    let probe_res =
+        engine_ref.probe_preview(&url, &net_settings, &std::collections::HashMap::new());
+    let size = probe_res.as_ref().and_then(|p| p.total);
+    let file_name = probe_res
+        .as_ref()
+        .and_then(|p| p.suggested_name.clone())
+        .unwrap_or_else(|| manager::file_name_from_url(&url));
+    let dest = Path::new(&dir)
+        .join(&file_name)
+        .to_string_lossy()
+        .to_string();
+    let already_listed = state.manager.lock().unwrap().dest_listed(&dest);
     let (free_bytes, total_bytes) = disk::free_space(Path::new(&dir));
     Ok(PreviewInfo {
         url,
@@ -585,7 +584,11 @@ fn app_platform() -> &'static str {
 /// حدس MIME از پسوند نام فایل (برای Intent باز کردن/اشتراک‌گذاری اندروید).
 #[cfg(target_os = "android")]
 fn mime_for(file_name: &str) -> &'static str {
-    let ext = file_name.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+    let ext = file_name
+        .rsplit('.')
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
     match ext.as_str() {
         "zip" => "application/zip",
         "apk" => "application/vnd.android.package-archive",
@@ -845,7 +848,7 @@ pub fn run() {
                             refresh_post_download(&handle, &mgr);
                         }
                         AppliedEffect::ProgressOnly => {
-                            if last_save.elapsed() >= Duration::from_secs(1) {
+                            if last_save.elapsed() >= Duration::from_secs(5) {
                                 let _ = mgr.persist();
                                 last_save = Instant::now();
                             }

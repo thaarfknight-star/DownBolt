@@ -1,6 +1,6 @@
 [package]
 name = "download-manager"
-version = "0.6.15"
+version = "0.7.0"
 description = "DownBolt — دانلودمنیجر دسکتاپ (Rust + Tauri)"
 edition = "2021"
 
@@ -19,7 +19,13 @@ tauri-plugin-downbolt-install = { path = "plugins/downbolt-install" }
 tauri-plugin-downbolt-foreground = { path = "plugins/downbolt-foreground" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# برای updater.rs حفظ می‌شود تا آپدیتر موجود بدون تغییر و ریسک کار کند
 ureq = "2"
+# موتور دانلود async: HTTP/2 + SOCKS5/HTTP proxy + rustls بدون OpenSSL
+tokio = { version = "1", features = ["rt-multi-thread", "time", "sync", "net", "macros"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-webpki-roots", "http2", "socks", "stream"] }
+futures-util = "0.3"
+url = "2"
 zip = "2"
 sha2 = "0.10"
 
@@ -27,6 +33,17 @@ sha2 = "0.10"
 libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.59", features = ["Win32_Storage_FileSystem", "Win32_Foundation"] }
+windows-sys = { version = "0.59", features = [
+    "Win32_Storage_FileSystem",
+    "Win32_Foundation",
+    "Win32_System_Power",
+    "Win32_System_Ioctl",
+    "Win32_System_IO",
+] }
+
 [profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
 strip = true
+# panic = "unwind" عمداً حفظ می‌شود تا panic یک ورکر کل برنامه و SleepGuard را ساقط نکند.
