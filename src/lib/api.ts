@@ -134,6 +134,8 @@ export const api = {
     invoke("add_download_to", { url, dir: dir ?? null, folder_uri: folderUri ?? null }),
   pauseDownload: (id: string): Promise<void> => invoke("pause_download", { id }),
   resumeDownload: (id: string): Promise<void> => invoke("resume_download", { id }),
+  updateDownloadUrl: (id: string, url: string): Promise<void> =>
+    invoke("update_download_url", { id, url }),
   removeDownload: (id: string, deleteFile = false): Promise<void> =>
     invoke("remove_download", { id, deleteFile }),
   platform: (): Promise<string> => invoke("app_platform"),
