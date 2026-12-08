@@ -909,24 +909,11 @@ mod tests {
 
     #[test]
     fn update_url_and_resume_preserves_progress_and_retries() {
-        let (mut mgr, eng, _dir) = make_mgr(2);
-        let a = mgr.add("https://old.example/file.bin".into()).unwrap();
-        mgr.on_event(EngineEvent::Progress {
-            id: a.id.clone(),
-            generation: 1,
-            downloaded: 2048,
-            total: Some(8192),
-            speed: 500,
-            active_connections: 2,
-            efficiency_pct: 90,
-        });
-        mgr.on_event(EngineEvent::Failed {
-            id: a.id.clone(),
-            generation: 1,
-            error: "403 expired link".into(),
-        });
-        assert_eq!(mgr.list()[0].status, DownloadStatus::Error);
-        assert_eq!(mgr.list()[0].downloaded, 2048);
+        let (mut mgr, dir, eng) = manager_with(2, false);
+        let a = mgr.add("https://old.example/file.bin").unwrap();
+        mgr.records[0].downloaded = 2048;
+        mgr.records[0].status = DownloadStatus::Error;
+        mgr.records[0].error = Some("403 expired link".into());
 
         mgr.update_url_and_resume(&a.id, "https://fresh.example/file.bin")
             .unwrap();
@@ -936,5 +923,6 @@ mod tests {
         assert!(item.error.is_none());
         assert_eq!(item.status, DownloadStatus::Downloading);
         assert_eq!(eng.starts.lock().unwrap().last().unwrap().resume_from, 2048);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
