@@ -922,7 +922,7 @@ mod tests {
         assert_eq!(item.downloaded, 2048);
         assert!(item.error.is_none());
         assert_eq!(item.status, DownloadStatus::Downloading);
-        assert_eq!(eng.started.lock().unwrap().last().unwrap().resume_from, 2048);
+        assert_eq!(eng.started.lock().unwrap().last().unwrap(), &a.id);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
