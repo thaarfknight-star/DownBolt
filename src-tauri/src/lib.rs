@@ -413,6 +413,20 @@ fn pause_download(app: AppHandle, state: State<AppState>, id: String) -> Result<
 }
 
 #[tauri::command]
+fn update_download_url(
+    app: AppHandle,
+    state: State<AppState>,
+    id: String,
+    url: String,
+) -> Result<(), String> {
+    let mut mgr = state.manager.lock().unwrap();
+    mgr.update_url_and_resume(&id, &url)?;
+    emit_snapshot(&app, &mgr);
+    refresh_foreground(&app, &mgr);
+    Ok(())
+}
+
+#[tauri::command]
 fn resume_download(app: AppHandle, state: State<AppState>, id: String) -> Result<(), String> {
     let mut mgr = state.manager.lock().unwrap();
     mgr.resume(&id)?;
@@ -944,6 +958,7 @@ pub fn run() {
             add_download_to,
             pause_download,
             resume_download,
+            update_download_url,
             pause_all_downloads,
             resume_all_downloads,
             remove_download,

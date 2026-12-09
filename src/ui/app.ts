@@ -345,13 +345,13 @@ export function mountApp(root: HTMLElement): void {
       bulkPauseBtn,
       !selItems.some((i) => i.status === "downloading" || i.status === "queued"),
     );
-    setDisabled(bulkResumeBtn, !selItems.some((i) => i.status === "paused"));
+    setDisabled(bulkResumeBtn, !selItems.some((i) => i.status === "paused" || i.status === "error"));
     setDisabled(bulkRemoveBtn, selItems.length === 0);
     setDisabled(
       pauseAllBtn,
       !items.some((i) => i.status === "downloading" || i.status === "queued"),
     );
-    setDisabled(resumeAllBtn, !items.some((i) => i.status === "paused"));
+    setDisabled(resumeAllBtn, !items.some((i) => i.status === "paused" || i.status === "error"));
   }
 
   function buildRow(it: DownloadItem): RowRefs {
@@ -374,6 +374,7 @@ export function mountApp(root: HTMLElement): void {
       </div>
       <div class="dl-actions">
         <button class="btn small toggle" type="button"></button>
+        <button class="btn small update-url" type="button">🔗 تغییر لینک</button>
         <button class="btn small copy-link" type="button">کپی لینک</button>
         <button class="btn small open-file" type="button">باز کردن</button>
         <button class="btn small share-file" type="button">اشتراک‌گذاری</button>
@@ -390,6 +391,7 @@ export function mountApp(root: HTMLElement): void {
       eta: el.querySelector(".dl-eta")!,
       status: el.querySelector(".dl-status")!,
       toggleBtn: el.querySelector(".toggle")!,
+      updateUrlBtn: el.querySelector(".update-url")!,
       openBtn: el.querySelector(".open-file")!,
       shareBtn: el.querySelector(".share-file")!,
       selectBox: el.querySelector(".dl-check")!,
@@ -400,6 +402,7 @@ export function mountApp(root: HTMLElement): void {
       syncBulkBar();
     });
     refs.toggleBtn.addEventListener("click", () => void onToggle(it.id));
+    refs.updateUrlBtn.addEventListener("click", () => void onUpdateUrl(it.id));
     el.querySelector(".copy-link")!.addEventListener("click", () => void onCopyLink(it.id));
     refs.openBtn.addEventListener("click", () => void onOpen(it.id));
     refs.shareBtn.addEventListener("click", () => void onShare(it.id));
@@ -440,12 +443,18 @@ export function mountApp(root: HTMLElement): void {
     if (refs.status.title !== statusTitle) refs.status.title = statusTitle;
     // دکمه‌ی زیرِ فشارِ موس همین تیک بازنویسی نمی‌شود تا کلیک خورده نشود.
     if (!refs.toggleBtn.matches(":active")) {
-      setText(
-        refs.toggleBtn,
-        it.status === "downloading" || it.status === "queued" ? "⏸ مکث" : "▶ ادامه",
-      );
-      setDisabled(refs.toggleBtn, it.status === "completed" || it.status === "error");
+      const lbl =
+        it.status === "downloading" || it.status === "queued"
+          ? "⏸ مکث"
+          : it.status === "error"
+            ? "↻ تلاش مجدد / ادامه"
+            : "▶ ادامه";
+      setText(refs.toggleBtn, lbl);
+      refs.toggleBtn.classList.toggle("primary", it.status === "error");
+      setDisabled(refs.toggleBtn, it.status === "completed");
     }
+    const showUpdateUrl = it.status === "error" || it.status === "paused";
+    if (refs.updateUrlBtn.hidden !== !showUpdateUrl) refs.updateUrlBtn.hidden = !showUpdateUrl;
     // باز کردن/اشتراک‌گذاری فقط روی اندروید و فقط برای فایل کامل‌شده
     // (روی دسکتاپ فایل از قبل در پوشه‌ی کاربر دیده می‌شود).
     const showFileActions = isAndroid && it.status === "completed";
@@ -552,6 +561,23 @@ export function mountApp(root: HTMLElement): void {
       void refresh();
     } catch (e) {
       toast("خطا: " + String((e as Error)?.message || e), true);
+    }
+  }
+
+  async function onUpdateUrl(id: string): Promise<void> {
+    const it = items.find((x) => x.id === id);
+    if (!it) return;
+    const nextUrl = window.prompt(
+      "لینک جدید را برای ادامه‌ی دانلود از همان بخش قبلی وارد کنید:",
+      it.url,
+    );
+    if (!nextUrl || !nextUrl.trim()) return;
+    try {
+      await api.updateDownloadUrl(id, nextUrl.trim());
+      toast("لینک به‌روز شد — ادامه دانلود از همان بخش قبلی شروع شد ✓");
+      void refresh();
+    } catch (e) {
+      toast("خطا در تغییر لینک: " + String((e as Error)?.message || e), true);
     }
   }
 
@@ -684,7 +710,7 @@ export function mountApp(root: HTMLElement): void {
     if (ids.length > 0) void bulkPause(ids);
   });
   resumeAllBtn.addEventListener("click", () => {
-    const ids = items.filter((i) => i.status === "paused").map((i) => i.id);
+    const ids = items.filter((i) => i.status === "paused" || i.status === "error").map((i) => i.id);
     if (ids.length > 0) void bulkResume(ids);
   });
   bulkPauseBtn.addEventListener("click", () => {
@@ -696,7 +722,7 @@ export function mountApp(root: HTMLElement): void {
   });
   bulkResumeBtn.addEventListener("click", () => {
     const ids = items
-      .filter((i) => selected.has(i.id) && i.status === "paused")
+      .filter((i) => selected.has(i.id) && (i.status === "paused" || i.status === "error"))
       .map((i) => i.id);
     if (ids.length > 0) void bulkResume(ids);
     else toast("موردی برای شروع انتخاب نشده است.");

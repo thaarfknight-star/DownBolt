@@ -278,6 +278,29 @@ impl DownloadManager {
         }
     }
 
+    /// تغییر لینک و ادامه‌ی دانلود از همان بایتِ ذخیره‌شده (مفید برای لینک‌های
+    /// منقضی‌شده یا تعویض میرور بعد از قطع اینترنت).
+    pub fn update_url_and_resume(&mut self, id: &str, new_url: &str) -> Result<(), String> {
+        let trimmed = new_url.trim();
+        if !trimmed.starts_with("http://") && !trimmed.starts_with("https://") {
+            return Err("لینک جدید باید با http:// یا https:// شروع شود.".into());
+        }
+        let idx = self.index_of(id)?;
+        if self.records[idx].status == DownloadStatus::Completed {
+            return Err("این دانلود قبلاً کامل شده است.".into());
+        }
+        if self.records[idx].status == DownloadStatus::Downloading {
+            self.engine.cancel(id);
+            self.records[idx].speed = 0;
+        }
+        self.records[idx].url = trimmed.to_string();
+        self.records[idx].error = None;
+        self.records[idx].status = DownloadStatus::Queued;
+        self.persist()?;
+        self.pump();
+        Ok(())
+    }
+
     /// توقف همه (۰٫۶٫۶، اکشن نوتیفیکیشن اندروید): همه‌ی در حال
     /// دانلودها را مکث می‌کند. چون pause() خودش pump می‌کند و جای
     /// خالی را تسک صف می‌گیرد، حلقه تا وقتی دانلود فعالی هست تکرار
@@ -881,6 +904,25 @@ mod tests {
             .is_err());
         // همان نام در پوشه‌ای دیگر آزاد است.
         assert!(mgr.add_to("https://ex.com/x.bin", None, None).is_ok());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn update_url_and_resume_preserves_progress_and_retries() {
+        let (mut mgr, dir, eng) = manager_with(2, false);
+        let a = mgr.add("https://old.example/file.bin").unwrap();
+        mgr.records[0].downloaded = 2048;
+        mgr.records[0].status = DownloadStatus::Error;
+        mgr.records[0].error = Some("403 expired link".into());
+
+        mgr.update_url_and_resume(&a.id, "https://fresh.example/file.bin")
+            .unwrap();
+        let item = &mgr.list()[0];
+        assert_eq!(item.url, "https://fresh.example/file.bin");
+        assert_eq!(item.downloaded, 2048);
+        assert!(item.error.is_none());
+        assert_eq!(item.status, DownloadStatus::Downloading);
+        assert_eq!(eng.started.lock().unwrap().last().unwrap(), &a.id);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
